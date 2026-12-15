@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#f2f2f2">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Kasse</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    background: #f2f2f2;
+    color: #1a1a1a;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+  button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+
+  .app { display: flex; gap: 12px; height: 100%; padding: 12px; }
+
+  .links { flex: 11; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .artikel {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    min-height: 0;
+  }
+  .artikel button {
+    background: #fff;
+    border: 2px solid #bbb;
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 8px;
+    text-align: center;
+  }
+  .artikel button:active { background: #dfe9f7; border-color: #3b6fb6; }
+  .artikel .name { font-size: clamp(20px, 3.2vw, 32px); font-weight: 600; }
+  .artikel .zusatz { font-size: clamp(13px, 1.8vw, 18px); color: #555; }
+  .artikel .preis { font-size: clamp(18px, 2.6vw, 26px); color: #444; }
+
+  #loeschen {
+    height: 72px;
+    background: #fbe9e9;
+    border: 2px solid #c44;
+    border-radius: 12px;
+    font-size: 24px;
+    font-weight: 600;
+    color: #922;
+  }
+  #loeschen:active { background: #f3cccc; }
+  #loeschen.scharf { background: #c44; color: #fff; }
+
+  .rechts {
+    flex: 9;
+    display: flex;
+    flex-direction: column;
+    background: #fff;
+    border: 2px solid #bbb;
+    border-radius: 12px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .rechts h1 { margin: 0; padding: 14px 16px; font-size: 22px; font-weight: 600; border-bottom: 1px solid #ddd; }
+  #liste { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 0 8px; }
+  .leer { padding: 24px 8px; color: #777; font-size: 18px; }
+
+  .zeile { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid #eee; }
+  .zeile .text { flex: 1; min-width: 0; font-size: 22px; }
+  .zeile .summe { font-size: 22px; white-space: nowrap; }
+  .zeile button {
+    width: 56px; height: 56px; flex: none;
+    border: 2px solid #bbb; border-radius: 10px;
+    background: #fff; font-size: 28px; line-height: 1;
+  }
+  .zeile button:active { background: #eee; }
+  .zeile .weg { border-color: #c44; color: #922; }
+
+  .gesamt {
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding: 14px 16px; border-top: 2px solid #1a1a1a; background: #fafafa;
+  }
+  .gesamt .label { font-size: 22px; color: #555; }
+  .gesamt .betrag { font-size: 44px; font-weight: 700; }
+
+  @media (max-width: 700px) { .app { flex-direction: column; } .links { flex: 3; } .rechts { flex: 2; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="links">
+    <div class="artikel" id="artikel"></div>
+    <button id="loeschen" type="button">Bestellung löschen</button>
+  </div>
+  <div class="rechts">
+    <h1>Bestellung</h1>
+    <div id="liste"></div>
+    <div class="gesamt">
+      <span class="label">Gesamt</span>
+      <span class="betrag" id="gesamt">0,00 €</span>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Preise in Cent, damit keine Rundungsfehler entstehen
+  var ARTIKEL = [
+    { id: 'broetchen', name: 'Belegte Brötchen', preis: 250 },
+    { id: 'lauge', name: 'Laugengebäck', preis: 150 },
+    { id: 'suess', name: 'Süßes Gebäck', zusatz: 'Kuchen, Lebkuchen, Stollen, Spekulatius', preis: 150 },
+    { id: 'wasser', name: 'Wasser / Apfelschorle', preis: 200 },
+    { id: 'cola', name: 'Cola / Limo', preis: 250 },
+    { id: 'sekt', name: 'Sekt', preis: 300 }
+  ];
+
+  var bestellung = []; // [{ id, menge }] in der Reihenfolge des ersten Tippens
+
+  function euro(cent) {
+    return (cent / 100).toFixed(2).replace('.', ',') + ' €';
+  }
+  function finde(id) {
+    for (var i = 0; i < ARTIKEL.length; i++) if (ARTIKEL[i].id === id) return ARTIKEL[i];
+  }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  function hinzufuegen(id) {
+    for (var i = 0; i < bestellung.length; i++) {
+      if (bestellung[i].id === id) { bestellung[i].menge++; zeichne(); return; }
+    }
+    bestellung.push({ id: id, menge: 1 });
+    zeichne();
+  }
+  function eineWeniger(id) {
+    for (var i = 0; i < bestellung.length; i++) {
+      if (bestellung[i].id === id) {
+        bestellung[i].menge--;
+        if (bestellung[i].menge <= 0) bestellung.splice(i, 1);
+        break;
+      }
+    }
+    zeichne();
+  }
+  function entfernen(id) {
+    bestellung = bestellung.filter(function (z) { return z.id !== id; });
+    zeichne();
+  }
+
+  function zeichne() {
+    var liste = document.getElementById('liste');
+    liste.textContent = '';
+    var summe = 0;
+
+    if (bestellung.length === 0) {
+      liste.appendChild(el('div', 'leer', 'Noch nichts bestellt. Tippe links auf einen Artikel.'));
+    }
+
+    bestellung.forEach(function (z) {
+      var a = finde(z.id);
+      var zeilenSumme = a.preis * z.menge;
+      summe += zeilenSumme;
+
+      var row = el('div', 'zeile');
+      row.appendChild(el('span', 'text', z.menge + '× ' + a.name));
+      row.appendChild(el('span', 'summe', euro(zeilenSumme)));
+
+      var minus = el('button', '', '−');
+      minus.type = 'button';
+      minus.setAttribute('aria-label', 'Einen ' + a.name + ' weniger');
+      minus.addEventListener('click', function () { eineWeniger(z.id); });
+
+      var weg = el('button', 'weg', '×');
+      weg.type = 'button';
+      weg.setAttribute('aria-label', a.name + ' komplett entfernen');
+      weg.addEventListener('click', function () { entfernen(z.id); });
+
+      row.appendChild(minus);
+      row.appendChild(weg);
+      liste.appendChild(row);
+    });
+
+    document.getElementById('gesamt').textContent = euro(summe);
+    liste.scrollTop = liste.scrollHeight;
+  }
+
+  // Artikel-Knöpfe aufbauen
+  var raster = document.getElementById('artikel');
+  ARTIKEL.forEach(function (a) {
+    var b = el('button');
+    b.type = 'button';
+    b.appendChild(el('span', 'name', a.name));
+    if (a.zusatz) b.appendChild(el('span', 'zusatz', a.zusatz));
+    b.appendChild(el('span', 'preis', euro(a.preis)));
+    b.addEventListener('click', function () { hinzufuegen(a.id); });
+    raster.appendChild(b);
+  });
+
+  // Löschen mit Sicherheitsabfrage: erst "Wirklich löschen?", dann löschen
+  var loeschBtn = document.getElementById('loeschen');
+  var loeschTimer = null;
+  function loeschenZuruecksetzen() {
+    loeschBtn.classList.remove('scharf');
+    loeschBtn.textContent = 'Bestellung löschen';
+    clearTimeout(loeschTimer);
+    loeschTimer = null;
+  }
+  loeschBtn.addEventListener('click', function () {
+    if (bestellung.length === 0) return;
+    if (loeschTimer) {
+      bestellung = [];
+      zeichne();
+      loeschenZuruecksetzen();
+    } else {
+      loeschBtn.classList.add('scharf');
+      loeschBtn.textContent = 'Wirklich löschen? Nochmal tippen';
+      loeschTimer = setTimeout(loeschenZuruecksetzen, 3000);
+    }
+  });
+
+  zeichne();
+
+  // Offline-Fähigkeit: Service Worker registrieren
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js').catch(function () {});
+    });
+  }
+</script>
+</body>
+</html>
